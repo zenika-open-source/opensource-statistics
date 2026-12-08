@@ -11,7 +11,7 @@
 The objective of this project is to highlight an organization's members for their open source contributions.
 
 To do this, data is scanned from both **GitHub** and **GitLab** and saved in a database (GCP Firestore).
-Data is used to find and list projects maintained or forked by organization members, as well as their open source contributions.
+Data is used to find and list projects maintained or forked by organization members, as well as their open source contributions (including contributed projects and dedicated Pull Requests / Merge Requests).
 
 The tracked organization is configurable in the application settings.
 
@@ -29,7 +29,7 @@ Using:
 All REST endpoints are exposed under `/v1` on port `8081` (OpenAPI/Swagger UI is also available via Quarkus):
 - `/v1/dashboard/config` (`GET`): Dashboard configuration (organization name, display name, sync button visibility, last execution date)
 - `/v1/members/all` (`GET`), `/v1/members/{memberId}` (`GET`, `PUT`): Read and update organization members stored in Firestore
-- `/v1/contributions/` (`GET`), `/v1/contributions/all` (`GET`), `/v1/contributions/year/{year}` (`GET`), `/v1/contributions/member/{memberId}` (`GET`): Read contributions from Firestore
+- `/v1/contributions/` (`GET`), `/v1/contributions/all` (`GET`), `/v1/contributions/year/{year}` (`GET`), `/v1/contributions/member/{memberId}` (`GET`), `/v1/contributions/details` (`GET`), `/v1/contributions/external` (`GET`): Read contributions, PR/MR details, and external contributions from Firestore
 - `/v1/projects/all` (`GET`), `/v1/projects/{memberId}` (`GET`), `/v1/projects/organization` (`GET`): Read member and organization projects from Firestore
 - `/v1/workflow/*` (`POST`): Trigger data synchronization workflows (`members/save`, `forked-projects/save`, `personal-projects/save`, `organization-projects/save`, `stats/save/{year}`, `stats/save/{githubMember}/{year}`, `sync`)
 - `/v1/github/*` (`GET`): Query GitHub organization, user, project, and contribution data
@@ -65,7 +65,7 @@ The application automatically synchronizes data from GitHub and GitLab using sch
     Quarkus Google Cloud Services (`quarkus-google-cloud-firestore`) automatically uses ADC when no static key is configured.
   - For CI/CD (e.g., GitHub Actions), use **Workload Identity Federation** to obtain short-lived credentials without storing service account JSON keys.
   - Alternatively, you can use the Quarkus dev service for Firestore locally without connecting to GCP by setting `%dev.quarkus.google.cloud.firestore.devservice.enabled=true` in `src/main/resources/application.properties`.
-- Run the application with `quarkus dev` if you have the Quarkus CLI installed, or `./mvnw quarkus:dev`. Quinoa automatically starts the Vite dev server and serves both the UI and API at `http://localhost:8081`.
+- Run the application with `quarkus dev` if you have the Quarkus CLI installed, or `./mvnw quarkus:dev` (or [`./start.sh`](./start.sh) to automatically export variables from `.env` and launch Quarkus dev mode). Quinoa automatically starts the Vite dev server and serves both the UI and API at `http://localhost:8081`.
 - For standalone frontend development, you can also run `npm install && npm run dev` in `src/main/webui` (Vite proxies `/v1` requests to `http://localhost:8081`).
 
 ## ☕ Build

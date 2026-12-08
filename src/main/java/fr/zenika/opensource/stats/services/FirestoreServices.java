@@ -167,6 +167,7 @@ public class FirestoreServices {
         CollectionReference zProjects = firestore.collection(FirestoreCollections.PROJECTS.getValue());
         return awaitFuture(zProjects.get()).getDocuments().stream()
                 .map(ProjectMapper::mapFirestoreProjectToProject)
+                .filter(Project::isPublic)
                 .collect(Collectors.toList());
     }
 
