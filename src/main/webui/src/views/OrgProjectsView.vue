@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import ProjectTable from '../components/ProjectTable.vue'
-import { api, ApiError } from '../services/api'
+import { api, isAbortError } from '../services/api'
 import type { DashboardConfig, Project } from '../types/api'
 
 type SortField = 'name' | 'stars' | 'forks'
@@ -33,20 +33,33 @@ const syncFeedback = ref<{ type: 'success' | 'error'; message: string } | null>(
 
 const orgDisplayName = computed(() => props.config?.organizationDisplayName?.trim() || 'Organization')
 
+let orgProjectsController: AbortController | null = null
+
 async function loadProjects(): Promise<void> {
+  orgProjectsController?.abort()
+  const controller = new AbortController()
+  orgProjectsController = controller
   loading.value = true
   error.value = null
   try {
-    projects.value = await api.getOrganizationProjects()
+    projects.value = await api.getOrganizationProjects(controller.signal)
   } catch (err) {
-    error.value = err instanceof ApiError ? err.message : 'Failed to load organization projects.'
+    if (!isAbortError(err) && !controller.signal.aborted) {
+      error.value = err instanceof Error ? err.message : 'Failed to load organization projects.'
+    }
   } finally {
-    loading.value = false
+    if (orgProjectsController === controller) {
+      loading.value = false
+    }
   }
 }
 
 onMounted(() => {
   void loadProjects()
+})
+
+onUnmounted(() => {
+  orgProjectsController?.abort()
 })
 
 async function handleSyncOrgProjects(): Promise<void> {
@@ -63,7 +76,7 @@ async function handleSyncOrgProjects(): Promise<void> {
     syncFeedback.value = {
       type: 'error',
       message:
-        err instanceof ApiError ? err.message : 'Failed to synchronize organization projects.',
+        err instanceof Error ? err.message : 'Failed to synchronize organization projects.',
     }
   } finally {
     syncing.value = false

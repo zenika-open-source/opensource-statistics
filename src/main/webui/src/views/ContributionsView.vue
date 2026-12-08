@@ -1,16 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   AlertCircle,
   BarChart3,
   Calendar,
   CheckCircle2,
   GitBranch,
+  Loader2,
   RefreshCw,
   User,
 } from 'lucide-vue-next'
 import ChartStackedBar from '../components/ChartStackedBar.vue'
-import { api } from '../services/api'
+import { api, isAbortError } from '../services/api'
 import type { DashboardConfig, Member, StatsContribution } from '../types/api'
 
 const props = defineProps<{
@@ -48,9 +49,11 @@ const selectedMemberId = ref<string>('')
 const members = ref<Member[]>([])
 const contributions = ref<StatsContribution[]>([])
 
-const loading = ref(false)
+const loadingMembers = ref(true)
+const membersError = ref<string | null>(null)
+const loadingContributions = ref(true)
+const contributionsError = ref<string | null>(null)
 const syncing = ref(false)
-const error = ref<string | null>(null)
 const syncFeedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 
 function parseMonthIndex(raw: string): number {
@@ -138,31 +141,56 @@ const memberContributions = computed(() => {
 
 const memberMonthlyStats = computed(() => aggregateMonthly(memberContributions.value))
 
+let membersAbortController: AbortController | null = null
+let contributionsAbortController: AbortController | null = null
+
 async function loadMembers(): Promise<void> {
-  const data = await api.getAllMembers()
-  members.value = Array.isArray(data) ? data : []
-  if (!selectedMemberId.value && sortedMembers.value.length > 0) {
-    selectedMemberId.value = sortedMembers.value[0].id
+  membersAbortController?.abort()
+  const controller = new AbortController()
+  membersAbortController = controller
+  loadingMembers.value = true
+  membersError.value = null
+  try {
+    const data = await api.getAllMembers(controller.signal)
+    if (controller.signal.aborted) {
+      return
+    }
+    members.value = Array.isArray(data) ? data : []
+    if (!selectedMemberId.value && sortedMembers.value.length > 0) {
+      selectedMemberId.value = sortedMembers.value[0].id
+    }
+  } catch (err) {
+    if (!isAbortError(err) && !controller.signal.aborted) {
+      membersError.value = err instanceof Error ? err.message : 'Failed to load members.'
+    }
+  } finally {
+    if (membersAbortController === controller) {
+      loadingMembers.value = false
+    }
   }
 }
 
 async function loadContributions(year: number): Promise<void> {
-  const data = await api.getContributionsByYear(year)
-  contributions.value = Array.isArray(data) ? data : []
-}
-
-async function loadData(): Promise<void> {
-  loading.value = true
-  error.value = null
+  contributionsAbortController?.abort()
+  const controller = new AbortController()
+  contributionsAbortController = controller
+  loadingContributions.value = true
+  contributionsError.value = null
   try {
-    await Promise.all([
-      members.value.length === 0 ? loadMembers() : Promise.resolve(),
-      loadContributions(selectedYear.value),
-    ])
+    const data = await api.getContributionsByYear(year, controller.signal)
+    if (controller.signal.aborted) {
+      return
+    }
+    contributions.value = Array.isArray(data) ? data : []
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Failed to load contributions.'
+    if (!isAbortError(err) && !controller.signal.aborted) {
+      contributionsError.value =
+        err instanceof Error ? err.message : 'Failed to load contributions.'
+    }
   } finally {
-    loading.value = false
+    if (contributionsAbortController === controller) {
+      loadingContributions.value = false
+    }
   }
 }
 
@@ -189,13 +217,19 @@ async function handleSyncContributions(): Promise<void> {
   }
 }
 
-watch(selectedYear, () => {
+watch(selectedYear, (year) => {
   syncFeedback.value = null
-  void loadData()
+  void loadContributions(year)
 })
 
 onMounted(() => {
-  void loadData()
+  void loadMembers()
+  void loadContributions(selectedYear.value)
+})
+
+onUnmounted(() => {
+  membersAbortController?.abort()
+  contributionsAbortController?.abort()
 })
 </script>
 
@@ -228,7 +262,7 @@ onMounted(() => {
             v-if="props.config?.syncButtonsEnabled"
             type="button"
             class="btn btn-primary"
-            :disabled="syncing || loading"
+            :disabled="syncing || loadingContributions"
             @click="handleSyncContributions"
           >
             <RefreshCw :size="15" :class="{ spin: syncing }" />
@@ -247,10 +281,12 @@ onMounted(() => {
         <span>{{ syncFeedback.message }}</span>
       </div>
 
-      <div v-if="error" class="error-box">
+      <div v-if="contributionsError" class="error-box">
         <AlertCircle :size="18" />
-        <span>{{ error }}</span>
-        <button type="button" class="btn btn-secondary btn-sm" @click="loadData">Retry</button>
+        <span>{{ contributionsError }}</span>
+        <button type="button" class="btn btn-secondary btn-sm" @click="loadContributions(selectedYear)">
+          Retry
+        </button>
       </div>
 
       <template v-else>
@@ -258,21 +294,30 @@ onMounted(() => {
           <div class="summary-pill">
             <span class="dot dot-github" />
             <span class="pill-label">GitHub</span>
-            <strong class="pill-value">{{ orgMonthlyStats.githubTotal.toLocaleString() }}</strong>
+            <strong class="pill-value">
+              {{ loadingContributions ? '…' : orgMonthlyStats.githubTotal.toLocaleString() }}
+            </strong>
           </div>
           <div class="summary-pill">
             <span class="dot dot-gitlab" />
             <span class="pill-label">GitLab</span>
-            <strong class="pill-value">{{ orgMonthlyStats.gitlabTotal.toLocaleString() }}</strong>
+            <strong class="pill-value">
+              {{ loadingContributions ? '…' : orgMonthlyStats.gitlabTotal.toLocaleString() }}
+            </strong>
           </div>
           <div class="summary-pill summary-pill-total">
             <GitBranch :size="14" class="icon-accent" />
             <span class="pill-label">Total ({{ selectedYear }})</span>
-            <strong class="pill-value">{{ orgMonthlyStats.total.toLocaleString() }}</strong>
+            <strong class="pill-value">
+              {{ loadingContributions ? '…' : orgMonthlyStats.total.toLocaleString() }}
+            </strong>
           </div>
         </div>
 
-        <div v-if="loading" class="loading-box">Loading contributions for {{ selectedYear }}...</div>
+        <div v-if="loadingContributions" class="loading-box">
+          <Loader2 :size="18" class="spin" />
+          <span>Loading contributions for {{ selectedYear }}...</span>
+        </div>
         <ChartStackedBar
           v-else
           :labels="MONTH_LABELS"
@@ -301,9 +346,10 @@ onMounted(() => {
             v-model="selectedMemberId"
             class="select member-select"
             aria-label="Select member"
-            :disabled="sortedMembers.length === 0"
+            :disabled="loadingMembers || sortedMembers.length === 0"
           >
-            <option v-if="sortedMembers.length === 0" value="">No members available</option>
+            <option v-if="loadingMembers" value="">Loading members...</option>
+            <option v-else-if="sortedMembers.length === 0" value="">No members available</option>
             <option v-for="member in sortedMembers" :key="member.id" :value="member.id">
               {{ formatMemberLabel(member) }}
             </option>
@@ -311,29 +357,54 @@ onMounted(() => {
         </div>
       </div>
 
-      <div v-if="selectedMember" class="member-stats-body">
+      <div v-if="membersError" class="error-box">
+        <AlertCircle :size="18" />
+        <span>{{ membersError }}</span>
+        <button type="button" class="btn btn-secondary btn-sm" @click="loadMembers">Retry</button>
+      </div>
+      <div v-else-if="loadingMembers" class="loading-box">
+        <Loader2 :size="18" class="spin" />
+        <span>Loading members...</span>
+      </div>
+      <div v-else-if="selectedMember" class="member-stats-body">
         <div class="member-kpi-grid">
           <div class="member-kpi-card">
             <span class="kpi-label">GitHub Contributions</span>
             <strong class="kpi-value kpi-github">
-              {{ memberMonthlyStats.githubTotal.toLocaleString() }}
+              {{ loadingContributions ? '…' : memberMonthlyStats.githubTotal.toLocaleString() }}
             </strong>
           </div>
           <div class="member-kpi-card">
             <span class="kpi-label">GitLab Contributions</span>
             <strong class="kpi-value kpi-gitlab">
-              {{ memberMonthlyStats.gitlabTotal.toLocaleString() }}
+              {{ loadingContributions ? '…' : memberMonthlyStats.gitlabTotal.toLocaleString() }}
             </strong>
           </div>
           <div class="member-kpi-card">
             <span class="kpi-label">Total ({{ selectedYear }})</span>
             <strong class="kpi-value">
-              {{ memberMonthlyStats.total.toLocaleString() }}
+              {{ loadingContributions ? '…' : memberMonthlyStats.total.toLocaleString() }}
             </strong>
           </div>
         </div>
 
+        <div v-if="contributionsError" class="error-box">
+          <AlertCircle :size="18" />
+          <span>{{ contributionsError }}</span>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            @click="loadContributions(selectedYear)"
+          >
+            Retry
+          </button>
+        </div>
+        <div v-else-if="loadingContributions" class="loading-box">
+          <Loader2 :size="18" class="spin" />
+          <span>Loading member contributions for {{ selectedYear }}...</span>
+        </div>
         <ChartStackedBar
+          v-else
           :labels="MONTH_LABELS"
           :github-data="memberMonthlyStats.github"
           :gitlab-data="memberMonthlyStats.gitlab"
@@ -516,6 +587,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 8px;
   min-height: 200px;
   color: var(--text-muted);
   font-size: 13px;

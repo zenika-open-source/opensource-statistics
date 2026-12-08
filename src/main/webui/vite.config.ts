@@ -5,6 +5,7 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   plugins: [vue()],
   server: {
+    hmr: false,
     proxy: {
       '/v1': {
         target: 'http://localhost:8081',
