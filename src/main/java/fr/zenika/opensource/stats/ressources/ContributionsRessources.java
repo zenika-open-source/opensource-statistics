@@ -32,4 +32,16 @@ public class ContributionsRessources {
         return Response.ok(firestoreServices.getContributionsForAYearAndMonthOrderByMonth(year, month)).build();
     }
 
+    @GET
+    @Path("/year/{year}")
+    public Response getContributionsForYear(@PathParam("year") int year) throws DatabaseException {
+        return Response.ok(firestoreServices.getStatsForYear(year)).build();
+    }
+
+    @GET
+    @Path("/all")
+    public Response getAllContributions() throws DatabaseException {
+        return Response.ok(firestoreServices.getAllStats()).build();
+    }
+
 }
