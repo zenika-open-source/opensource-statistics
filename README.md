@@ -47,7 +47,9 @@ Quinoa is configured in `src/main/resources/application.properties`:
 - `quarkus.quinoa.package-manager-install=true`
 - `quarkus.quinoa.package-manager-install.node-version=25.9.0`
 - `quarkus.quinoa.enable-spa-routing=true`
-- `quarkus.quinoa.spa-routing.ignored-path-prefixes=/v1,/q`
+- `quarkus.quinoa.ignored-path-prefixes=/v1,/q`
+- `quarkus.quinoa.dev-server.direct-forwarding=true`
+- `quarkus.quinoa.dev-server.websocket=false`
 
 ![zenika-open-source-dashboard](./docs/images/zenika-open-source-dashboard.png)
 
