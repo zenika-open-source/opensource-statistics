@@ -65,8 +65,8 @@ The application automatically synchronizes data from GitHub and GitLab using sch
     Quarkus Google Cloud Services (`quarkus-google-cloud-firestore`) automatically uses ADC when no static key is configured.
   - For CI/CD (e.g., GitHub Actions), use **Workload Identity Federation** to obtain short-lived credentials without storing service account JSON keys.
   - Alternatively, you can use the Quarkus dev service for Firestore locally without connecting to GCP by setting `%dev.quarkus.google.cloud.firestore.devservice.enabled=true` in `src/main/resources/application.properties`.
-- Run the application with `quarkus dev` if you have the Quarkus CLI installed, or `./mvnw quarkus:dev` (or [`./start.sh`](./start.sh) to automatically export variables from `.env` and launch Quarkus dev mode). Quinoa automatically starts the Vite dev server and serves both the UI and API at `http://localhost:8081`.
-- For standalone frontend development, you can also run `npm install && npm run dev` in `src/main/webui` (Vite proxies `/v1` requests to `http://localhost:8081`).
+- Run the application with `quarkus dev` if you have the Quarkus CLI installed, or `./mvnw quarkus:dev` (or [`./start.sh`](./start.sh) to automatically export variables from `.env` and launch Quarkus dev mode). Quinoa automatically starts the Vite dev server, forwards UI requests to Vite, and lets Quarkus handle `/v1` and `/q` directly on `http://localhost:8081`.
+- For standalone UI-only checks (without backend `/v1` API calls), you can also run `npm install && npm run dev` in `src/main/webui`.
 
 ## ☕ Build
 

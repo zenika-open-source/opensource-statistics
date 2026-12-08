@@ -12,16 +12,14 @@ Frontend application for **Opensource Statistics**, built with **Vue 3**, **Type
 
 ## Development
 
-When running the full application with `./mvnw quarkus:dev` from the repository root, Quarkus Quinoa automatically manages the Vite dev server and serves both the UI and the API at `http://localhost:8081`.
+When running the full application with `./mvnw quarkus:dev` from the repository root, Quarkus Quinoa automatically manages the Vite dev server, forwards UI requests to Vite, and lets Quarkus handle `/v1` and `/q` directly on `http://localhost:8081`.
 
-To run the frontend standalone (with the Quarkus backend running on port `8081`):
+To run the frontend standalone for UI-only checks (without backend `/v1` API calls):
 
 ```bash
 npm install
 npm run dev
 ```
-
-`vite.config.ts` proxies `/v1` requests to `http://localhost:8081`.
 
 ## Build & Preview
 
