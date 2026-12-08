@@ -64,14 +64,16 @@ The application automatically synchronizes data from GitHub and GitLab using sch
 - You need a GitHub token you can generate on [this page](https://github.com/settings/tokens).
 - You need a GitLab token you can generate on [this page](https://gitlab.com/-/profile/personal_access_tokens).
 - Create a `.env` file based on the `.env-example` file and set the `github.token` and `gitlab.token` variables.
-- Create a `.gcloud-conf.json` file in the root of the project containing your Google Cloud service account key. This is required for the application to authenticate with GCP services.
-- **Set the `GOOGLE_APPLICATION_CREDENTIALS` environment variable** to point to your key file. This is crucial for authentication in your local environment.
-  ```bash
-  export GOOGLE_APPLICATION_CREDENTIALS=$(pwd)/.gcloud-conf.json
-  ```
+- Authenticate to Google Cloud using **Workload Identity / Application Default Credentials (ADC)** instead of a static service account JSON key:
+  - For local development, log in with the Google Cloud CLI:
+    ```bash
+    gcloud auth application-default login
+    ```
+    Quarkus Google Cloud Services (`quarkus-google-cloud-firestore`) automatically uses ADC when no static key is configured (note: if `%dev.quarkus.google.cloud.service-account-location` is set in `src/main/resources/application.properties`, remove or override it so ADC is used).
+  - For CI/CD (e.g., GitHub Actions), use **Workload Identity Federation** to obtain short-lived credentials without storing service account JSON keys.
+  - Alternatively, you can use the Quarkus dev service for Firestore locally without connecting to GCP by setting `%dev.quarkus.google.cloud.firestore.devservice.enabled=true` in `src/main/resources/application.properties`.
 - Run the application with `quarkus dev` if you have the Quarkus CLI installed, or `./mvnw quarkus:dev`. Quinoa automatically starts the Vite dev server and serves both the UI and API at `http://localhost:8081`.
 - For standalone frontend development, you can also run `npm install && npm run dev` in `src/main/webui` (Vite proxies `/v1` requests to `http://localhost:8081`).
-- You can use the Quarkus dev service for Firestore by enabling `quarkus.google.cloud.firestore.devservice.enabled` in `application.properties`.
 
 ## ☕ Build
 
@@ -89,32 +91,35 @@ Start by building the image:
 docker build -t zoss-dashboard .
 ```
 
-Then run the container mapping host port `8080` to Quarkus HTTP port `8081` (which serves both the UI and the `/v1` API) and mounting the credentials:
+Then run the container mapping host port `8080` to Quarkus HTTP port `8081` (which serves both the UI and the `/v1` API):
 
 ```bash
 docker run -it --rm \
   -p 8080:8081 \
-  -v "$(pwd)/.gcloud-conf.json:/etc/gcp/creds.json:ro" \
   --env-file .env \
-  -e GOOGLE_APPLICATION_CREDENTIALS=/etc/gcp/creds.json \
   zoss-dashboard
 ```
+
+When running on Cloud Run or GKE, the container authenticates automatically to Firestore via **Workload Identity** / Application Default Credentials (ADC) without mounting any service account JSON key. For local Docker runs against GCP, you can mount your local ADC file (`~/.config/gcloud/application_default_credentials.json`) or Workload Identity Federation credential configuration instead of a static service account key.
 
 The dashboard is then available at `http://localhost:8080`.
 
 ## ⛅ Deploy on Cloud Run
 
-This project can be deployed on [Cloud Run](https://cloud.google.com/run) with this command:
+This project can be deployed on [Cloud Run](https://cloud.google.com/run) using an attached service identity (**Workload Identity** / ADC, no static JSON key required). Ensure the target service account has the required Firestore permissions (e.g., `roles/datastore.user`), then deploy with:
 
 ```bash
   gcloud run deploy zenika-opensource-statistics \
    --source . \
    --region $GOOGLE_CLOUD_LOCATION \
    --project $GOOGLE_CLOUD_PROJECT_ID \
+   --service-account $GOOGLE_CLOUD_SERVICE_ACCOUNT \
    --allow-unauthenticated \
    --memory 1Gi \
    --max-instances 1
 ```
+
+If deploying on GKE, configure [Workload Identity Federation for GKE](https://cloud.google.com/kubernetes-engine/docs/how-to/workload-identity) so the Kubernetes service account impersonates the GCP service account via ADC.
 
 ## ✨ Contribute
 
