@@ -42,6 +42,9 @@ const formattedLastSync = computed(() => {
   if (!raw) {
     return 'Never'
   }
+  if (/^\d{2}\/\d{2}\/\d{4}/.test(raw)) {
+    return raw
+  }
   const date = new Date(raw)
   if (Number.isNaN(date.getTime())) {
     return raw
