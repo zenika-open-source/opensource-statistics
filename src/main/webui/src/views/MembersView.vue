@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   ArrowDown,
   ArrowUp,
@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import MemberEditModal from '../components/MemberEditModal.vue'
-import { api, ApiError } from '../services/api'
+import { api, isAbortError } from '../services/api'
 import type { DashboardConfig, Member } from '../types/api'
 
 type SortField = 'firstname' | 'name' | 'github' | 'gitlab' | 'city'
@@ -37,20 +37,33 @@ const syncFeedback = ref<{ type: 'success' | 'error'; message: string } | null>(
 
 const editingMember = ref<Member | null>(null)
 
+let membersController: AbortController | null = null
+
 async function loadMembers(): Promise<void> {
+  membersController?.abort()
+  const controller = new AbortController()
+  membersController = controller
   loading.value = true
   error.value = null
   try {
-    members.value = await api.getAllMembers()
+    members.value = await api.getAllMembers(controller.signal)
   } catch (err) {
-    error.value = err instanceof ApiError ? err.message : 'Failed to load members.'
+    if (!isAbortError(err) && !controller.signal.aborted) {
+      error.value = err instanceof Error ? err.message : 'Failed to load members.'
+    }
   } finally {
-    loading.value = false
+    if (membersController === controller) {
+      loading.value = false
+    }
   }
 }
 
 onMounted(() => {
   void loadMembers()
+})
+
+onUnmounted(() => {
+  membersController?.abort()
 })
 
 async function handleSyncMembers(): Promise<void> {
@@ -66,7 +79,7 @@ async function handleSyncMembers(): Promise<void> {
   } catch (err) {
     syncFeedback.value = {
       type: 'error',
-      message: err instanceof ApiError ? err.message : 'Failed to synchronize members.',
+      message: err instanceof Error ? err.message : 'Failed to synchronize members.',
     }
   } finally {
     syncing.value = false

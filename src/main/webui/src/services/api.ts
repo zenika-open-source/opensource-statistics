@@ -7,6 +7,8 @@ import type {
   StatsContribution,
 } from '../types/api'
 
+const DEFAULT_TIMEOUT_MS = 15000
+
 export class ApiError extends Error {
   readonly status: number
   readonly body: string
@@ -17,6 +19,13 @@ export class ApiError extends Error {
     this.status = status
     this.body = body
   }
+}
+
+export function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof DOMException && err.name === 'AbortError') ||
+    (err instanceof Error && err.name === 'AbortError')
+  )
 }
 
 async function handleResponse(response: Response): Promise<Response> {
@@ -31,43 +40,103 @@ async function handleResponse(response: Response): Promise<Response> {
   return response
 }
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await handleResponse(
-    await fetch(url, {
+async function request(
+  url: string,
+  init?: RequestInit,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<Response> {
+  const controller = new AbortController()
+  const callerSignal = init?.signal
+
+  if (callerSignal?.aborted) {
+    controller.abort(callerSignal.reason)
+  }
+
+  const onCallerAbort = () => {
+    controller.abort(callerSignal?.reason)
+  }
+  callerSignal?.addEventListener('abort', onCallerAbort, { once: true })
+
+  let timedOut = false
+  const timeoutId = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+
+  try {
+    const response = await fetch(url, {
+      ...init,
+      signal: controller.signal,
+    })
+    return await handleResponse(response)
+  } catch (err) {
+    if (timedOut) {
+      throw new ApiError(408, `Request timed out after ${Math.round(timeoutMs / 1000)}s`)
+    }
+    throw err
+  } finally {
+    clearTimeout(timeoutId)
+    callerSignal?.removeEventListener('abort', onCallerAbort)
+  }
+}
+
+async function requestJson<T>(
+  url: string,
+  init?: RequestInit,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<T> {
+  const response = await request(
+    url,
+    {
       ...init,
       headers: {
         Accept: 'application/json',
         ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
         ...init?.headers,
       },
-    }),
+    },
+    timeoutMs,
   )
 
   const text = await response.text()
   if (!text) {
     return null as T
   }
+
+  const contentType = response.headers.get('content-type') ?? ''
+  if (!contentType.toLowerCase().includes('json')) {
+    throw new ApiError(
+      response.status,
+      `Expected JSON from ${url}, got '${contentType || 'unknown'}' (backend API may be unreachable)`,
+      text.slice(0, 200),
+    )
+  }
+
   return JSON.parse(text) as T
 }
 
-async function requestText(url: string, init?: RequestInit): Promise<string> {
-  const response = await handleResponse(await fetch(url, init))
+async function requestText(
+  url: string,
+  init?: RequestInit,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<string> {
+  const response = await request(url, init, timeoutMs)
   return response.text()
 }
 
 export const api = {
   // Dashboard configuration
-  getDashboardConfig(): Promise<DashboardConfig> {
-    return requestJson<DashboardConfig>('/v1/dashboard/config')
+  getDashboardConfig(signal?: AbortSignal): Promise<DashboardConfig> {
+    return requestJson<DashboardConfig>('/v1/dashboard/config', { signal })
   },
 
   // Members
-  getAllMembers(): Promise<Member[]> {
-    return requestJson<Member[]>('/v1/members/all')
+  getAllMembers(signal?: AbortSignal): Promise<Member[]> {
+    return requestJson<Member[]>('/v1/members/all', { signal })
   },
 
-  getMemberById(id: string): Promise<Member> {
-    return requestJson<Member>(`/v1/members/${encodeURIComponent(id)}`)
+  getMemberById(id: string, signal?: AbortSignal): Promise<Member> {
+    return requestJson<Member>(`/v1/members/${encodeURIComponent(id)}`, { signal })
   },
 
   updateMember(id: string, payload: MemberUpdatePayload): Promise<Member> {
@@ -78,21 +147,21 @@ export const api = {
   },
 
   // Projects
-  getAllProjects(): Promise<Project[]> {
-    return requestJson<Project[]>('/v1/projects/all')
+  getAllProjects(signal?: AbortSignal): Promise<Project[]> {
+    return requestJson<Project[]>('/v1/projects/all', { signal })
   },
 
-  getOrganizationProjects(): Promise<Project[]> {
-    return requestJson<Project[]>('/v1/projects/organization')
+  getOrganizationProjects(signal?: AbortSignal): Promise<Project[]> {
+    return requestJson<Project[]>('/v1/projects/organization', { signal })
   },
 
   // Contributions
-  getContributionsByYear(year: number): Promise<StatsContribution[]> {
-    return requestJson<StatsContribution[]>(`/v1/contributions/year/${year}`)
+  getContributionsByYear(year: number, signal?: AbortSignal): Promise<StatsContribution[]> {
+    return requestJson<StatsContribution[]>(`/v1/contributions/year/${year}`, { signal })
   },
 
-  getAllContributions(): Promise<StatsContribution[]> {
-    return requestJson<StatsContribution[]>('/v1/contributions/all')
+  getAllContributions(signal?: AbortSignal): Promise<StatsContribution[]> {
+    return requestJson<StatsContribution[]>('/v1/contributions/all', { signal })
   },
 
   getContributionsByMember(memberId: string): Promise<StatsContribution[]> {

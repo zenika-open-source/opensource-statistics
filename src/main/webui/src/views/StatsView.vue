@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   Activity,
   AlertCircle,
@@ -7,6 +7,7 @@ import {
   Building2,
   ExternalLink,
   FolderGit2,
+  Loader2,
   MapPin,
   Sparkles,
   Star,
@@ -15,7 +16,7 @@ import {
 } from 'lucide-vue-next'
 import ChartDoughnut from '../components/ChartDoughnut.vue'
 import ChartStackedBar from '../components/ChartStackedBar.vue'
-import { api } from '../services/api'
+import { api, isAbortError } from '../services/api'
 import type { DashboardConfig, Member, Project, StatsContribution } from '../types/api'
 
 const props = defineProps<{
@@ -27,11 +28,16 @@ const previousYear = currentYear - 1
 
 const members = ref<Member[]>([])
 const allProjects = ref<Project[]>([])
-const orgProjects = ref<Project[]>([])
 const allContributions = ref<StatsContribution[]>([])
 
-const loading = ref(false)
-const error = ref<string | null>(null)
+const loadingMembers = ref(true)
+const membersError = ref<string | null>(null)
+
+const loadingProjects = ref(true)
+const projectsError = ref<string | null>(null)
+
+const loadingContributions = ref(true)
+const contributionsError = ref<string | null>(null)
 
 const orgDisplayName = computed(
   () => props.config?.organizationDisplayName?.trim() || 'Organization',
@@ -42,9 +48,7 @@ const communityProjects = computed(() =>
 )
 
 const resolvedOrgProjects = computed(() =>
-  orgProjects.value.length > 0
-    ? orgProjects.value
-    : allProjects.value.filter((p) => p.source === 'GitHub Organization'),
+  allProjects.value.filter((p) => p.source === 'GitHub Organization'),
 )
 
 const totalContributions = computed(() =>
@@ -189,340 +193,357 @@ function formatDate(raw: string | null): string {
   return date.toISOString().slice(0, 10)
 }
 
-async function loadStats(): Promise<void> {
-  loading.value = true
-  error.value = null
+let membersController: AbortController | null = null
+let projectsController: AbortController | null = null
+let contributionsController: AbortController | null = null
+
+async function loadMembers(): Promise<void> {
+  membersController?.abort()
+  const controller = new AbortController()
+  membersController = controller
+  loadingMembers.value = true
+  membersError.value = null
   try {
-    const [membersRes, projectsRes, orgProjectsRes, contributionsRes] = await Promise.all([
-      api.getAllMembers(),
-      api.getAllProjects(),
-      api.getOrganizationProjects(),
-      api.getAllContributions(),
-    ])
-    members.value = Array.isArray(membersRes) ? membersRes : []
-    allProjects.value = Array.isArray(projectsRes) ? projectsRes : []
-    orgProjects.value = Array.isArray(orgProjectsRes) ? orgProjectsRes : []
-    allContributions.value = Array.isArray(contributionsRes) ? contributionsRes : []
+    const res = await api.getAllMembers(controller.signal)
+    if (!controller.signal.aborted) {
+      members.value = Array.isArray(res) ? res : []
+    }
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Failed to load statistics.'
+    if (!isAbortError(err) && !controller.signal.aborted) {
+      membersError.value = err instanceof Error ? err.message : 'Failed to load members.'
+    }
   } finally {
-    loading.value = false
+    if (membersController === controller) {
+      loadingMembers.value = false
+    }
   }
 }
 
+async function loadProjects(): Promise<void> {
+  projectsController?.abort()
+  const controller = new AbortController()
+  projectsController = controller
+  loadingProjects.value = true
+  projectsError.value = null
+  try {
+    const res = await api.getAllProjects(controller.signal)
+    if (!controller.signal.aborted) {
+      allProjects.value = Array.isArray(res) ? res : []
+    }
+  } catch (err) {
+    if (!isAbortError(err) && !controller.signal.aborted) {
+      projectsError.value = err instanceof Error ? err.message : 'Failed to load projects.'
+    }
+  } finally {
+    if (projectsController === controller) {
+      loadingProjects.value = false
+    }
+  }
+}
+
+async function loadContributions(): Promise<void> {
+  contributionsController?.abort()
+  const controller = new AbortController()
+  contributionsController = controller
+  loadingContributions.value = true
+  contributionsError.value = null
+  try {
+    const res = await api.getAllContributions(controller.signal)
+    if (!controller.signal.aborted) {
+      allContributions.value = Array.isArray(res) ? res : []
+    }
+  } catch (err) {
+    if (!isAbortError(err) && !controller.signal.aborted) {
+      contributionsError.value =
+        err instanceof Error ? err.message : 'Failed to load contributions.'
+    }
+  } finally {
+    if (contributionsController === controller) {
+      loadingContributions.value = false
+    }
+  }
+}
+
+function loadStats(): void {
+  void Promise.allSettled([loadMembers(), loadProjects(), loadContributions()])
+}
+
 onMounted(() => {
-  void loadStats()
+  loadStats()
+})
+
+onUnmounted(() => {
+  membersController?.abort()
+  projectsController?.abort()
+  contributionsController?.abort()
 })
 </script>
 
 <template>
   <div class="stats-view">
-    <div v-if="error" class="card error-box">
-      <AlertCircle :size="18" />
-      <span>{{ error }}</span>
-      <button type="button" class="btn btn-secondary" @click="loadStats">Retry</button>
-    </div>
-
-    <div v-else-if="loading" class="card loading-box">
-      Loading organization statistics...
-    </div>
-
-    <template v-else>
-      <!-- KPI Summary Cards -->
-      <section class="kpi-grid">
-        <div class="card kpi-card">
-          <div class="kpi-icon kpi-icon-red">
-            <Users :size="20" />
-          </div>
-          <div class="kpi-content">
-            <span class="kpi-label">Total Members</span>
-            <strong class="kpi-value">{{ members.length.toLocaleString() }}</strong>
-          </div>
+    <!-- KPI Summary Cards -->
+    <section class="kpi-grid">
+      <div class="card kpi-card">
+        <div class="kpi-icon kpi-icon-red">
+          <Users :size="20" />
         </div>
-
-        <div class="card kpi-card">
-          <div class="kpi-icon kpi-icon-indigo">
-            <FolderGit2 :size="20" />
-          </div>
-          <div class="kpi-content">
-            <span class="kpi-label">Community Projects</span>
-            <strong class="kpi-value">{{ communityProjects.length.toLocaleString() }}</strong>
-          </div>
+        <div class="kpi-content">
+          <span class="kpi-label">Total Members</span>
+          <span v-if="loadingMembers" class="skeleton-value" aria-label="Loading" />
+          <strong v-else-if="membersError" class="kpi-value kpi-value-muted">—</strong>
+          <strong v-else class="kpi-value">{{ members.length.toLocaleString() }}</strong>
         </div>
+      </div>
 
-        <div class="card kpi-card">
-          <div class="kpi-icon kpi-icon-red">
-            <Building2 :size="20" />
-          </div>
-          <div class="kpi-content">
-            <span class="kpi-label">Organization Projects</span>
-            <strong class="kpi-value">{{ resolvedOrgProjects.length.toLocaleString() }}</strong>
-          </div>
+      <div class="card kpi-card">
+        <div class="kpi-icon kpi-icon-indigo">
+          <FolderGit2 :size="20" />
         </div>
-
-        <div class="card kpi-card">
-          <div class="kpi-icon kpi-icon-indigo">
-            <Activity :size="20" />
-          </div>
-          <div class="kpi-content">
-            <span class="kpi-label">Total Contributions</span>
-            <strong class="kpi-value">{{ totalContributions.toLocaleString() }}</strong>
-          </div>
+        <div class="kpi-content">
+          <span class="kpi-label">Community Projects</span>
+          <span v-if="loadingProjects" class="skeleton-value" aria-label="Loading" />
+          <strong v-else-if="projectsError" class="kpi-value kpi-value-muted">—</strong>
+          <strong v-else class="kpi-value">{{ communityProjects.length.toLocaleString() }}</strong>
         </div>
-      </section>
+      </div>
 
-      <!-- Charts Grid -->
-      <section class="two-col-grid">
-        <div class="card">
-          <div class="section-header">
-            <div>
-              <h3 class="section-title">
-                <MapPin :size="18" class="icon-accent" />
-                <span>Members by City</span>
-              </h3>
-              <p class="section-subtitle">Geographic distribution of organization members.</p>
-            </div>
-          </div>
-          <ChartDoughnut
-            :labels="membersByCity.labels"
-            :data="membersByCity.data"
-            :height="300"
-            empty-message="No member city data available."
-          />
+      <div class="card kpi-card">
+        <div class="kpi-icon kpi-icon-red">
+          <Building2 :size="20" />
         </div>
-
-        <div class="card">
-          <div class="section-header">
-            <div>
-              <h3 class="section-title">
-                <TrendingUp :size="18" class="icon-accent" />
-                <span>Yearly Contributions</span>
-              </h3>
-              <p class="section-subtitle">GitHub &amp; GitLab contributions across all years.</p>
-            </div>
-          </div>
-          <ChartStackedBar
-            :labels="yearlyContributions.labels"
-            :github-data="yearlyContributions.github"
-            :gitlab-data="yearlyContributions.gitlab"
-            :height="300"
-            empty-message="No yearly contribution data available."
-          />
+        <div class="kpi-content">
+          <span class="kpi-label">Organization Projects</span>
+          <span v-if="loadingProjects" class="skeleton-value" aria-label="Loading" />
+          <strong v-else-if="projectsError" class="kpi-value kpi-value-muted">—</strong>
+          <strong v-else class="kpi-value">{{ resolvedOrgProjects.length.toLocaleString() }}</strong>
         </div>
-      </section>
+      </div>
 
-      <!-- Top 5 Contributors (Current Year & Previous Year) -->
-      <section class="two-col-grid">
-        <div class="card">
-          <div class="section-header">
+      <div class="card kpi-card">
+        <div class="kpi-icon kpi-icon-indigo">
+          <Activity :size="20" />
+        </div>
+        <div class="kpi-content">
+          <span class="kpi-label">Total Contributions</span>
+          <span v-if="loadingContributions" class="skeleton-value" aria-label="Loading" />
+          <strong v-else-if="contributionsError" class="kpi-value kpi-value-muted">—</strong>
+          <strong v-else class="kpi-value">{{ totalContributions.toLocaleString() }}</strong>
+        </div>
+      </div>
+    </section>
+
+    <!-- Charts Grid -->
+    <section class="two-col-grid">
+      <div class="card">
+        <div class="section-header">
+          <div>
             <h3 class="section-title">
-              <Award :size="18" class="icon-accent" />
-              <span>Top 5 Contributors ({{ currentYear }})</span>
+              <MapPin :size="18" class="icon-accent" />
+              <span>Members by City</span>
             </h3>
-          </div>
-          <div class="table-container">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>Member</th>
-                  <th>GitHub</th>
-                  <th>GitLab</th>
-                  <th>Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-if="topContributorsCurrentYear.length === 0">
-                  <td colspan="5" class="empty-cell">No contributions for {{ currentYear }}.</td>
-                </tr>
-                <tr v-for="(item, idx) in topContributorsCurrentYear" :key="item.idMember">
-                  <td>
-                    <span class="rank-badge">{{ idx + 1 }}</span>
-                  </td>
-                  <td class="font-medium">{{ item.name }}</td>
-                  <td>{{ item.github.toLocaleString() }}</td>
-                  <td>{{ item.gitlab.toLocaleString() }}</td>
-                  <td>
-                    <strong>{{ item.total.toLocaleString() }}</strong>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+            <p class="section-subtitle">Geographic distribution of organization members.</p>
           </div>
         </div>
+        <div v-if="membersError" class="error-box">
+          <AlertCircle :size="18" />
+          <span>{{ membersError }}</span>
+          <button type="button" class="btn btn-secondary btn-sm" @click="loadMembers">Retry</button>
+        </div>
+        <div v-else-if="loadingMembers" class="loading-box">
+          <Loader2 :size="18" class="spin" />
+          <span>Loading member distribution...</span>
+        </div>
+        <ChartDoughnut
+          v-else
+          :labels="membersByCity.labels"
+          :data="membersByCity.data"
+          :height="300"
+          empty-message="No member city data available."
+        />
+      </div>
 
-        <div class="card">
-          <div class="section-header">
+      <div class="card">
+        <div class="section-header">
+          <div>
             <h3 class="section-title">
-              <Award :size="18" class="icon-accent" />
-              <span>Top 5 Contributors ({{ previousYear }})</span>
+              <TrendingUp :size="18" class="icon-accent" />
+              <span>Yearly Contributions</span>
             </h3>
-          </div>
-          <div class="table-container">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>Member</th>
-                  <th>GitHub</th>
-                  <th>GitLab</th>
-                  <th>Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-if="topContributorsPreviousYear.length === 0">
-                  <td colspan="5" class="empty-cell">No contributions for {{ previousYear }}.</td>
-                </tr>
-                <tr v-for="(item, idx) in topContributorsPreviousYear" :key="item.idMember">
-                  <td>
-                    <span class="rank-badge">{{ idx + 1 }}</span>
-                  </td>
-                  <td class="font-medium">{{ item.name }}</td>
-                  <td>{{ item.github.toLocaleString() }}</td>
-                  <td>{{ item.gitlab.toLocaleString() }}</td>
-                  <td>
-                    <strong>{{ item.total.toLocaleString() }}</strong>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+            <p class="section-subtitle">GitHub &amp; GitLab contributions across all years.</p>
           </div>
         </div>
-      </section>
-
-      <!-- Top 5 Projects by Stars -->
-      <section class="two-col-grid">
-        <div class="card">
-          <div class="section-header">
-            <h3 class="section-title">
-              <Star :size="18" class="icon-accent" />
-              <span>Top 5 Community Projects by Stars</span>
-            </h3>
-          </div>
-          <div class="table-container">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>Name</th>
-                  <th>Source</th>
-                  <th>Stars</th>
-                  <th>URL</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-if="topCommunityProjects.length === 0">
-                  <td colspan="5" class="empty-cell">No community projects found.</td>
-                </tr>
-                <tr v-for="(project, idx) in topCommunityProjects" :key="project.id">
-                  <td>
-                    <span class="rank-badge">{{ idx + 1 }}</span>
-                  </td>
-                  <td class="font-medium">{{ project.name }}</td>
-                  <td>
-                    <span
-                      class="badge"
-                      :class="project.source === 'GitLab' ? 'badge-gitlab' : 'badge-github'"
-                    >
-                      {{ project.source }}
-                    </span>
-                  </td>
-                  <td>
-                    <strong>{{ (project.watchers_count ?? 0).toLocaleString() }}</strong>
-                  </td>
-                  <td>
-                    <a
-                      :href="project.html_url"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="ext-link"
-                    >
-                      <span>Open</span>
-                      <ExternalLink :size="13" />
-                    </a>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+        <div v-if="contributionsError" class="error-box">
+          <AlertCircle :size="18" />
+          <span>{{ contributionsError }}</span>
+          <button type="button" class="btn btn-secondary btn-sm" @click="loadContributions">
+            Retry
+          </button>
         </div>
-
-        <div class="card">
-          <div class="section-header">
-            <h3 class="section-title">
-              <Star :size="18" class="icon-accent" />
-              <span>Top 5 {{ orgDisplayName }} Open Source Projects by Stars</span>
-            </h3>
-          </div>
-          <div class="table-container">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>Name</th>
-                  <th>Stars</th>
-                  <th>Forks</th>
-                  <th>URL</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-if="topOrgProjects.length === 0">
-                  <td colspan="5" class="empty-cell">No organization projects found.</td>
-                </tr>
-                <tr v-for="(project, idx) in topOrgProjects" :key="project.id">
-                  <td>
-                    <span class="rank-badge">{{ idx + 1 }}</span>
-                  </td>
-                  <td class="font-medium">{{ project.name }}</td>
-                  <td>
-                    <strong>{{ (project.watchers_count ?? 0).toLocaleString() }}</strong>
-                  </td>
-                  <td>{{ (project.forks ?? 0).toLocaleString() }}</td>
-                  <td>
-                    <a
-                      :href="project.html_url"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="ext-link"
-                    >
-                      <span>Open</span>
-                      <ExternalLink :size="13" />
-                    </a>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+        <div v-else-if="loadingContributions" class="loading-box">
+          <Loader2 :size="18" class="spin" />
+          <span>Loading yearly contributions...</span>
         </div>
-      </section>
+        <ChartStackedBar
+          v-else
+          :labels="yearlyContributions.labels"
+          :github-data="yearlyContributions.github"
+          :gitlab-data="yearlyContributions.gitlab"
+          :height="300"
+          empty-message="No yearly contribution data available."
+        />
+      </div>
+    </section>
 
-      <!-- Top 10 Newest Organization Projects -->
-      <section class="card">
+    <!-- Top 5 Contributors (Current Year & Previous Year) -->
+    <section class="two-col-grid">
+      <div class="card">
         <div class="section-header">
           <h3 class="section-title">
-            <Sparkles :size="18" class="icon-accent" />
-            <span>Top 10 Newest Organization Projects</span>
+            <Award :size="18" class="icon-accent" />
+            <span>Top 5 Contributors ({{ currentYear }})</span>
           </h3>
         </div>
-        <div class="table-container">
+        <div v-if="contributionsError" class="error-box">
+          <AlertCircle :size="18" />
+          <span>{{ contributionsError }}</span>
+          <button type="button" class="btn btn-secondary btn-sm" @click="loadContributions">
+            Retry
+          </button>
+        </div>
+        <div v-else-if="loadingContributions" class="loading-box">
+          <Loader2 :size="18" class="spin" />
+          <span>Loading top contributors...</span>
+        </div>
+        <div v-else class="table-container">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Member</th>
+                <th>GitHub</th>
+                <th>GitLab</th>
+                <th>Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="topContributorsCurrentYear.length === 0">
+                <td colspan="5" class="empty-cell">No contributions for {{ currentYear }}.</td>
+              </tr>
+              <tr v-for="(item, idx) in topContributorsCurrentYear" :key="item.idMember">
+                <td>
+                  <span class="rank-badge">{{ idx + 1 }}</span>
+                </td>
+                <td class="font-medium">{{ item.name }}</td>
+                <td>{{ item.github.toLocaleString() }}</td>
+                <td>{{ item.gitlab.toLocaleString() }}</td>
+                <td>
+                  <strong>{{ item.total.toLocaleString() }}</strong>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-header">
+          <h3 class="section-title">
+            <Award :size="18" class="icon-accent" />
+            <span>Top 5 Contributors ({{ previousYear }})</span>
+          </h3>
+        </div>
+        <div v-if="contributionsError" class="error-box">
+          <AlertCircle :size="18" />
+          <span>{{ contributionsError }}</span>
+          <button type="button" class="btn btn-secondary btn-sm" @click="loadContributions">
+            Retry
+          </button>
+        </div>
+        <div v-else-if="loadingContributions" class="loading-box">
+          <Loader2 :size="18" class="spin" />
+          <span>Loading top contributors...</span>
+        </div>
+        <div v-else class="table-container">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Member</th>
+                <th>GitHub</th>
+                <th>GitLab</th>
+                <th>Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="topContributorsPreviousYear.length === 0">
+                <td colspan="5" class="empty-cell">No contributions for {{ previousYear }}.</td>
+              </tr>
+              <tr v-for="(item, idx) in topContributorsPreviousYear" :key="item.idMember">
+                <td>
+                  <span class="rank-badge">{{ idx + 1 }}</span>
+                </td>
+                <td class="font-medium">{{ item.name }}</td>
+                <td>{{ item.github.toLocaleString() }}</td>
+                <td>{{ item.gitlab.toLocaleString() }}</td>
+                <td>
+                  <strong>{{ item.total.toLocaleString() }}</strong>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Top 5 Projects by Stars -->
+    <section class="two-col-grid">
+      <div class="card">
+        <div class="section-header">
+          <h3 class="section-title">
+            <Star :size="18" class="icon-accent" />
+            <span>Top 5 Community Projects by Stars</span>
+          </h3>
+        </div>
+        <div v-if="projectsError" class="error-box">
+          <AlertCircle :size="18" />
+          <span>{{ projectsError }}</span>
+          <button type="button" class="btn btn-secondary btn-sm" @click="loadProjects">Retry</button>
+        </div>
+        <div v-else-if="loadingProjects" class="loading-box">
+          <Loader2 :size="18" class="spin" />
+          <span>Loading community projects...</span>
+        </div>
+        <div v-else class="table-container">
           <table class="data-table">
             <thead>
               <tr>
                 <th>#</th>
                 <th>Name</th>
+                <th>Source</th>
+                <th>Stars</th>
                 <th>URL</th>
-                <th>Created</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-if="newestOrgProjects.length === 0">
-                <td colspan="4" class="empty-cell">No organization projects found.</td>
+              <tr v-if="topCommunityProjects.length === 0">
+                <td colspan="5" class="empty-cell">No community projects found.</td>
               </tr>
-              <tr v-for="(project, idx) in newestOrgProjects" :key="project.id">
+              <tr v-for="(project, idx) in topCommunityProjects" :key="project.id">
                 <td>
                   <span class="rank-badge">{{ idx + 1 }}</span>
                 </td>
                 <td class="font-medium">{{ project.name }}</td>
+                <td>
+                  <span
+                    class="badge"
+                    :class="project.source === 'GitLab' ? 'badge-gitlab' : 'badge-github'"
+                  >
+                    {{ project.source }}
+                  </span>
+                </td>
+                <td>
+                  <strong>{{ (project.watchers_count ?? 0).toLocaleString() }}</strong>
+                </td>
                 <td>
                   <a
                     :href="project.html_url"
@@ -530,17 +551,127 @@ onMounted(() => {
                     rel="noopener noreferrer"
                     class="ext-link"
                   >
-                    <span>{{ project.html_url }}</span>
+                    <span>Open</span>
                     <ExternalLink :size="13" />
                   </a>
                 </td>
-                <td>{{ formatDate(project.created_at) }}</td>
               </tr>
             </tbody>
           </table>
         </div>
-      </section>
-    </template>
+      </div>
+
+      <div class="card">
+        <div class="section-header">
+          <h3 class="section-title">
+            <Star :size="18" class="icon-accent" />
+            <span>Top 5 {{ orgDisplayName }} Open Source Projects by Stars</span>
+          </h3>
+        </div>
+        <div v-if="projectsError" class="error-box">
+          <AlertCircle :size="18" />
+          <span>{{ projectsError }}</span>
+          <button type="button" class="btn btn-secondary btn-sm" @click="loadProjects">Retry</button>
+        </div>
+        <div v-else-if="loadingProjects" class="loading-box">
+          <Loader2 :size="18" class="spin" />
+          <span>Loading organization projects...</span>
+        </div>
+        <div v-else class="table-container">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Name</th>
+                <th>Stars</th>
+                <th>Forks</th>
+                <th>URL</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="topOrgProjects.length === 0">
+                <td colspan="5" class="empty-cell">No organization projects found.</td>
+              </tr>
+              <tr v-for="(project, idx) in topOrgProjects" :key="project.id">
+                <td>
+                  <span class="rank-badge">{{ idx + 1 }}</span>
+                </td>
+                <td class="font-medium">{{ project.name }}</td>
+                <td>
+                  <strong>{{ (project.watchers_count ?? 0).toLocaleString() }}</strong>
+                </td>
+                <td>{{ (project.forks ?? 0).toLocaleString() }}</td>
+                <td>
+                  <a
+                    :href="project.html_url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="ext-link"
+                  >
+                    <span>Open</span>
+                    <ExternalLink :size="13" />
+                  </a>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Top 10 Newest Organization Projects -->
+    <section class="card">
+      <div class="section-header">
+        <h3 class="section-title">
+          <Sparkles :size="18" class="icon-accent" />
+          <span>Top 10 Newest Organization Projects</span>
+        </h3>
+      </div>
+      <div v-if="projectsError" class="error-box">
+        <AlertCircle :size="18" />
+        <span>{{ projectsError }}</span>
+        <button type="button" class="btn btn-secondary btn-sm" @click="loadProjects">Retry</button>
+      </div>
+      <div v-else-if="loadingProjects" class="loading-box">
+        <Loader2 :size="18" class="spin" />
+        <span>Loading newest organization projects...</span>
+      </div>
+      <div v-else class="table-container">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Name</th>
+              <th>URL</th>
+              <th>Created</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-if="newestOrgProjects.length === 0">
+              <td colspan="4" class="empty-cell">No organization projects found.</td>
+            </tr>
+            <tr v-for="(project, idx) in newestOrgProjects" :key="project.id">
+              <td>
+                <span class="rank-badge">{{ idx + 1 }}</span>
+              </td>
+              <td class="font-medium">{{ project.name }}</td>
+              <td>
+                <a
+                  :href="project.html_url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="ext-link"
+                >
+                  <span>{{ project.html_url }}</span>
+                  <ExternalLink :size="13" />
+                </a>
+              </td>
+              <td>{{ formatDate(project.created_at) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -650,16 +781,58 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-sm);
   color: var(--zenika-red);
   background-color: var(--zenika-red-soft);
+  font-size: 13px;
 }
 
 .loading-box {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 220px;
+  gap: 8px;
+  min-height: 180px;
   color: var(--text-muted);
+  font-size: 13px;
+}
+
+.kpi-value-muted {
+  color: var(--text-muted);
+}
+
+.skeleton-value {
+  display: inline-block;
+  width: 64px;
+  height: 24px;
+  margin-top: 2px;
+  border-radius: 6px;
+  background-color: var(--bg-subtle);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
 }
 
 @media (max-width: 1024px) {

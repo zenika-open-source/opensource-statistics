@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import ProjectTable from '../components/ProjectTable.vue'
-import { api, ApiError } from '../services/api'
+import { api, isAbortError } from '../services/api'
 import type { DashboardConfig, Project } from '../types/api'
 
 type SortField = 'name' | 'stars' | 'forks' | 'activity'
@@ -31,20 +31,33 @@ const sortDirection = ref<SortDirection>('desc')
 const syncing = ref(false)
 const syncFeedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 
+let projectsController: AbortController | null = null
+
 async function loadProjects(): Promise<void> {
+  projectsController?.abort()
+  const controller = new AbortController()
+  projectsController = controller
   loading.value = true
   error.value = null
   try {
-    allProjects.value = await api.getAllProjects()
+    allProjects.value = await api.getAllProjects(controller.signal)
   } catch (err) {
-    error.value = err instanceof ApiError ? err.message : 'Failed to load projects.'
+    if (!isAbortError(err) && !controller.signal.aborted) {
+      error.value = err instanceof Error ? err.message : 'Failed to load projects.'
+    }
   } finally {
-    loading.value = false
+    if (projectsController === controller) {
+      loading.value = false
+    }
   }
 }
 
 onMounted(() => {
   void loadProjects()
+})
+
+onUnmounted(() => {
+  projectsController?.abort()
 })
 
 async function handleSyncProjects(): Promise<void> {
@@ -60,7 +73,7 @@ async function handleSyncProjects(): Promise<void> {
   } catch (err) {
     syncFeedback.value = {
       type: 'error',
-      message: err instanceof ApiError ? err.message : 'Failed to synchronize personal projects.',
+      message: err instanceof Error ? err.message : 'Failed to synchronize personal projects.',
     }
   } finally {
     syncing.value = false
