@@ -44,4 +44,19 @@ class DashboardConfigResourceTest {
                 .body("syncButtonsEnabled", is(false))
                 .body("lastExecutionDate", nullValue());
     }
+
+    @Test
+    void test_getConfig_whenFirestoreFails() throws DatabaseException {
+        Mockito.when(firestoreServices.getLastExecutionDate())
+                .thenThrow(new DatabaseException(new RuntimeException("Firestore unavailable")));
+
+        given().when()
+                .get("/v1/dashboard/config")
+                .then()
+                .statusCode(200)
+                .body("organizationDisplayName", is("Zenika"))
+                .body("organizationName", is("zenika-open-source"))
+                .body("syncButtonsEnabled", is(false))
+                .body("lastExecutionDate", nullValue());
+    }
 }

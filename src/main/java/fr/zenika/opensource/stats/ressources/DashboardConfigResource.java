@@ -2,6 +2,7 @@ package fr.zenika.opensource.stats.ressources;
 
 import fr.zenika.opensource.stats.exception.DatabaseException;
 import fr.zenika.opensource.stats.services.FirestoreServices;
+import io.quarkus.logging.Log;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.GET;
@@ -37,12 +38,18 @@ public class DashboardConfigResource {
     @GET
     @Path("/config")
     @Produces(MediaType.APPLICATION_JSON)
-    public Response getConfig() throws DatabaseException {
+    public Response getConfig() {
+        String lastExecutionDate = null;
+        try {
+            lastExecutionDate = firestoreServices.getLastExecutionDate();
+        } catch (DatabaseException e) {
+            Log.warn("Unable to retrieve last execution date from Firestore", e);
+        }
         DashboardConfig config = new DashboardConfig(
                 organizationDisplayName,
                 organizationName,
                 syncButtonsEnabled,
-                firestoreServices.getLastExecutionDate());
+                lastExecutionDate);
         return Response.ok(config).build();
     }
 }
