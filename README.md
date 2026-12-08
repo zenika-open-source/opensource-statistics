@@ -42,15 +42,6 @@ The web interface is built with Vue 3 + TypeScript (`src/main/webui`) and served
 - Features views for **Contributions**, **Members** (including member editing), **Member Projects**, **Organization Projects**, and **Statistics** (with Chart.js visualizations)
 - Supports **Light** and **Dark** themes (toggled from the header and persisted in `localStorage`)
 
-Quinoa is configured in `src/main/resources/application.properties`:
-- `quarkus.quinoa.package-manager=npm`
-- `quarkus.quinoa.package-manager-install=true`
-- `quarkus.quinoa.package-manager-install.node-version=25.9.0`
-- `quarkus.quinoa.enable-spa-routing=true`
-- `quarkus.quinoa.ignored-path-prefixes=/v1,/q`
-- `quarkus.quinoa.dev-server.direct-forwarding=true`
-- `quarkus.quinoa.dev-server.websocket=false`
-
 ![zenika-open-source-dashboard](./docs/images/zenika-open-source-dashboard.png)
 
 ## 🕒 Scheduled Synchronization
@@ -122,23 +113,6 @@ gcloud run deploy zenika-opensource-statistics \
   --memory 1Gi \
   --max-instances 1
 ```
-
-## ☸️ Deploy on GKE & CI/CD (Workload Identity)
-
-- **GKE**: Configure [Workload Identity Federation for GKE](https://cloud.google.com/kubernetes-engine/docs/how-to/workload-identity) by annotating your Kubernetes `ServiceAccount` with `iam.gke.io/gcp-service-account: <SERVICE_ACCOUNT_EMAIL>` (and granting `roles/iam.workloadIdentityUser`), so pods authenticate to Firestore via ADC without mounting any JSON key.
-- **GitHub Actions (CI/CD)**: Authenticate using [`google-github-actions/auth`](https://github.com/google-github-actions/auth) with `workload_identity_provider` and `id-token: write` permissions to obtain short-lived credentials without storing service account JSON keys:
-
-  ```yaml
-  permissions:
-    contents: read
-    id-token: write
-
-  steps:
-    - uses: google-github-actions/auth@v2
-      with:
-        workload_identity_provider: projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/<POOL_ID>/providers/<PROVIDER_ID>
-        service_account: <SERVICE_ACCOUNT_EMAIL>
-  ```
 
 ## ✨ Contribute
 
