@@ -1,5 +1,11 @@
-*
-!target/*-runner
-!target/*-runner.jar
-!target/lib/*
-!target/quarkus-app/*
+.git/
+.github/
+.env
+.env*
+.gcloud-conf.json
+target/
+.quinoa/
+src/main/webui/node_modules/
+src/main/webui/dist/
+*.md
+.DS_Store
