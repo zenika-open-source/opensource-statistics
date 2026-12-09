@@ -45,6 +45,18 @@ public class ContributionsRessources {
     }
 
     @GET
+    @Path("/year/{year}")
+    public Response getContributionsForYear(@PathParam("year") int year) throws DatabaseException {
+        return Response.ok(firestoreServices.getStatsForYear(year)).build();
+    }
+
+    @GET
+    @Path("/all")
+    public Response getAllContributions() throws DatabaseException {
+        return Response.ok(firestoreServices.getAllStats()).build();
+    }
+
+    @GET
     @Path("/details")
     public Response getContributionsDetails(@QueryParam("year") Integer year,
             @QueryParam("memberId") String memberId) throws DatabaseException {

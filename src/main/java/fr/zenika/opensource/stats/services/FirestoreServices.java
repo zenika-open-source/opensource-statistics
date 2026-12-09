@@ -20,10 +20,14 @@ import java.time.Month;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 
 @ApplicationScoped
 public class FirestoreServices {
+
+    private static final long FIRESTORE_TIMEOUT_SECONDS = 15;
 
     @Inject
     Firestore firestore;
@@ -47,17 +51,24 @@ public class FirestoreServices {
         createDocument(MemberMapper.mapMemberToMap(zMember), FirestoreCollections.MEMBERS.getValue(), zMember.getId());
     }
 
+    private <T> T awaitFuture(ApiFuture<T> future) throws DatabaseException {
+        try {
+            return future.get(FIRESTORE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new DatabaseException(e);
+        } catch (ExecutionException | TimeoutException e) {
+            throw new DatabaseException(e);
+        }
+    }
+
     @CacheResult(cacheName = "members-cache")
     public List<Member> getAllMembers() throws DatabaseException {
         CollectionReference zmembers = firestore.collection(FirestoreCollections.MEMBERS.getValue());
         ApiFuture<QuerySnapshot> querySnapshot = zmembers.get();
-        try {
-            return querySnapshot.get().getDocuments().stream()
-                    .map(MemberMapper::mapFirestoreMemberToMember)
-                    .collect(Collectors.toList());
-        } catch (InterruptedException | ExecutionException exception) {
-            throw new DatabaseException(exception);
-        }
+        return awaitFuture(querySnapshot).getDocuments().stream()
+                .map(MemberMapper::mapFirestoreMemberToMember)
+                .collect(Collectors.toList());
     }
 
     /**
@@ -71,21 +82,16 @@ public class FirestoreServices {
     public void deleteStatsForAGitHubAccountForAYear(String githubMember, int year) throws DatabaseException {
         CollectionReference zStats = firestore.collection(FirestoreCollections.STATS.getValue());
         Query query = zStats.whereEqualTo("githubHandle", githubMember).whereEqualTo("year", String.valueOf(year));
-        ApiFuture<QuerySnapshot> querySnapshot = query.get();
-        try {
-            List<QueryDocumentSnapshot> stats = querySnapshot.get().getDocuments();
-            if (stats.isEmpty()) {
-                return;
-            }
-            // Use a WriteBatch for atomic and efficient bulk deletes
-            WriteBatch batch = firestore.batch();
-            for (QueryDocumentSnapshot document : stats) {
-                batch.delete(document.getReference());
-            }
-            batch.commit().get(); // Wait for the batch to complete
-        } catch (InterruptedException | ExecutionException e) {
-            throw new DatabaseException(e);
+        List<QueryDocumentSnapshot> stats = awaitFuture(query.get()).getDocuments();
+        if (stats.isEmpty()) {
+            return;
         }
+        // Use a WriteBatch for atomic and efficient bulk deletes
+        WriteBatch batch = firestore.batch();
+        for (QueryDocumentSnapshot document : stats) {
+            batch.delete(document.getReference());
+        }
+        awaitFuture(batch.commit()); // Wait for the batch to complete
     }
 
     /**
@@ -96,21 +102,16 @@ public class FirestoreServices {
      */
     @CacheInvalidateAll(cacheName = "contributions-cache")
     public void saveStats(StatsContribution statsContribution) throws DatabaseException {
-        try {
-            // Use deterministic ID including source and member ID to prevent duplicates
-            String documentId = String.format("%s-%s-%s-%s",
-                    statsContribution.getYear(),
-                    statsContribution.getMonth(),
-                    statsContribution.getIdMember(),
-                    statsContribution.getSource());
+        // Use deterministic ID including source and member ID to prevent duplicates
+        String documentId = String.format("%s-%s-%s-%s",
+                statsContribution.getYear(),
+                statsContribution.getMonth(),
+                statsContribution.getIdMember(),
+                statsContribution.getSource());
 
-            firestore.collection(FirestoreCollections.STATS.getValue())
-                    .document(documentId)
-                    .set(statsContribution)
-                    .get();
-        } catch (InterruptedException | ExecutionException e) {
-            throw new DatabaseException(e);
-        }
+        awaitFuture(firestore.collection(FirestoreCollections.STATS.getValue())
+                .document(documentId)
+                .set(statsContribution));
     }
 
     /**
@@ -128,26 +129,21 @@ public class FirestoreServices {
     }
 
     private void deleteDocumentsByQuery(Query query) throws DatabaseException {
-        ApiFuture<QuerySnapshot> querySnapshot = query.get();
-        try {
-            List<QueryDocumentSnapshot> documents = querySnapshot.get().getDocuments();
-            if (documents.isEmpty()) {
-                return;
-            }
+        List<QueryDocumentSnapshot> documents = awaitFuture(query.get()).getDocuments();
+        if (documents.isEmpty()) {
+            return;
+        }
 
-            final int BATCH_SIZE = 500;
-            for (int i = 0; i < documents.size(); i += BATCH_SIZE) {
-                WriteBatch batch = firestore.batch();
-                List<QueryDocumentSnapshot> batchFiles = documents.subList(i,
-                        Math.min(i + BATCH_SIZE, documents.size()));
+        final int BATCH_SIZE = 500;
+        for (int i = 0; i < documents.size(); i += BATCH_SIZE) {
+            WriteBatch batch = firestore.batch();
+            List<QueryDocumentSnapshot> batchFiles = documents.subList(i,
+                    Math.min(i + BATCH_SIZE, documents.size()));
 
-                for (QueryDocumentSnapshot document : batchFiles) {
-                    batch.delete(document.getReference());
-                }
-                batch.commit().get();
+            for (QueryDocumentSnapshot document : batchFiles) {
+                batch.delete(document.getReference());
             }
-        } catch (InterruptedException | ExecutionException e) {
-            throw new DatabaseException(e);
+            awaitFuture(batch.commit());
         }
     }
 
@@ -169,15 +165,10 @@ public class FirestoreServices {
     @CacheResult(cacheName = "projects-cache")
     public List<Project> getAllProjects() throws DatabaseException {
         CollectionReference zProjects = firestore.collection(FirestoreCollections.PROJECTS.getValue());
-        ApiFuture<QuerySnapshot> querySnapshot = zProjects.get();
-        try {
-            return querySnapshot.get().getDocuments().stream()
-                    .map(ProjectMapper::mapFirestoreProjectToProject)
-                    .filter(Project::isPublic)
-                    .collect(Collectors.toList());
-        } catch (InterruptedException | ExecutionException exception) {
-            throw new DatabaseException(exception);
-        }
+        return awaitFuture(zProjects.get()).getDocuments().stream()
+                .map(ProjectMapper::mapFirestoreProjectToProject)
+                .filter(Project::isPublic)
+                .collect(Collectors.toList());
     }
 
     /**
@@ -223,20 +214,15 @@ public class FirestoreServices {
     private void deleteProjectsBySource(String source) throws DatabaseException {
         CollectionReference zProjects = firestore.collection(FirestoreCollections.PROJECTS.getValue());
         Query query = zProjects.whereEqualTo("source", source);
-        ApiFuture<QuerySnapshot> querySnapshot = query.get();
-        try {
-            List<QueryDocumentSnapshot> documents = querySnapshot.get().getDocuments();
-            if (documents.isEmpty()) {
-                return;
-            }
-            WriteBatch batch = firestore.batch();
-            for (QueryDocumentSnapshot document : documents) {
-                batch.delete(document.getReference());
-            }
-            batch.commit().get();
-        } catch (InterruptedException | ExecutionException exception) {
-            throw new DatabaseException(exception);
+        List<QueryDocumentSnapshot> documents = awaitFuture(query.get()).getDocuments();
+        if (documents.isEmpty()) {
+            return;
         }
+        WriteBatch batch = firestore.batch();
+        for (QueryDocumentSnapshot document : documents) {
+            batch.delete(document.getReference());
+        }
+        awaitFuture(batch.commit());
     }
 
     /**
@@ -257,14 +243,9 @@ public class FirestoreServices {
      */
     @CacheInvalidateAll(cacheName = "members-cache")
     public void deleteMember(String memberId) throws DatabaseException {
-        try {
-            firestore.collection(FirestoreCollections.MEMBERS.getValue())
-                    .document(memberId)
-                    .delete()
-                    .get();
-        } catch (InterruptedException | ExecutionException e) {
-            throw new DatabaseException(e);
-        }
+        awaitFuture(firestore.collection(FirestoreCollections.MEMBERS.getValue())
+                .document(memberId)
+                .delete());
     }
 
     /**
@@ -277,11 +258,7 @@ public class FirestoreServices {
      * @param <T>            the type of the document to create.
      */
     public <T> void createDocument(T document, String collectionPath, String documentId) throws DatabaseException {
-        try {
-            firestore.collection(collectionPath).document(documentId).set(document).get();
-        } catch (InterruptedException | ExecutionException e) {
-            throw new DatabaseException(e);
-        }
+        awaitFuture(firestore.collection(collectionPath).document(documentId).set(document));
     }
 
     /**
@@ -296,105 +273,66 @@ public class FirestoreServices {
             throw new IllegalArgumentException("Collection name cannot be null");
         }
         CollectionReference collection = firestore.collection(collectionType.getValue());
-        ApiFuture<QuerySnapshot> querySnapshot = collection.get();
-        try {
-            List<QueryDocumentSnapshot> documents = querySnapshot.get().getDocuments();
-            if (documents.isEmpty()) {
-                return;
-            }
-            WriteBatch batch = firestore.batch();
-            for (QueryDocumentSnapshot document : documents) {
-                batch.delete(document.getReference());
-            }
-            batch.commit().get();
-        } catch (InterruptedException | ExecutionException exception) {
-            throw new DatabaseException(exception);
+        List<QueryDocumentSnapshot> documents = awaitFuture(collection.get()).getDocuments();
+        if (documents.isEmpty()) {
+            return;
         }
+        WriteBatch batch = firestore.batch();
+        for (QueryDocumentSnapshot document : documents) {
+            batch.delete(document.getReference());
+        }
+        awaitFuture(batch.commit());
     }
 
     @CacheResult(cacheName = "contributions-cache")
     public List<StatsContribution> getStatsForYear(int year) throws DatabaseException {
         CollectionReference zStats = firestore.collection(FirestoreCollections.STATS.getValue());
         Query query = zStats.whereEqualTo("year", String.valueOf(year));
-        ApiFuture<QuerySnapshot> querySnapshot = query.get();
-        try {
-            return querySnapshot.get().getDocuments().stream()
-                    .map(document -> document.toObject(StatsContribution.class))
-                    .collect(Collectors.toList());
-        } catch (InterruptedException | ExecutionException exception) {
-            throw new DatabaseException(exception);
-        }
+        return awaitFuture(query.get()).getDocuments().stream()
+                .map(document -> document.toObject(StatsContribution.class))
+                .collect(Collectors.toList());
     }
 
     @CacheResult(cacheName = "contributions-cache")
     public List<StatsContribution> getContributionsForAMemberOrderByYear(String memberId) throws DatabaseException {
-        List<StatsContribution> stats = null;
         CollectionReference zStats = firestore.collection(FirestoreCollections.STATS.getValue());
         Query query = zStats.whereEqualTo("githubHandle", memberId);
-        ApiFuture<QuerySnapshot> querySnapshot = query.get();
-        try {
-            stats = querySnapshot.get().getDocuments().stream()
-                    .map(document -> document.toObject(StatsContribution.class))
-                    .sorted(Comparator.comparing(StatsContribution::getYear).reversed()
-                            .thenComparing(s -> Month.valueOf(s.getMonth().toUpperCase()).getValue(),
-                                    Comparator.reverseOrder()))
-                    .collect(Collectors.toList());
-        } catch (InterruptedException | ExecutionException exception) {
-            throw new DatabaseException(exception);
-        }
-
-        return stats;
+        return awaitFuture(query.get()).getDocuments().stream()
+                .map(document -> document.toObject(StatsContribution.class))
+                .sorted(Comparator.comparing(StatsContribution::getYear).reversed()
+                        .thenComparing(s -> Month.valueOf(s.getMonth().toUpperCase()).getValue(),
+                                Comparator.reverseOrder()))
+                .collect(Collectors.toList());
     }
 
     @CacheResult(cacheName = "contributions-cache")
     public List<StatsContribution> getContributionsForMember(String memberId) throws DatabaseException {
-        List<StatsContribution> stats = null;
         CollectionReference zStats = firestore.collection(FirestoreCollections.STATS.getValue());
         Query query = zStats.whereEqualTo("idMember", memberId);
-        ApiFuture<QuerySnapshot> querySnapshot = query.get();
-        try {
-            stats = querySnapshot.get().getDocuments().stream()
-                    .map(document -> document.toObject(StatsContribution.class))
-                    .sorted(Comparator.comparing(StatsContribution::getYear).reversed()
-                            .thenComparing(s -> Month.valueOf(s.getMonth().toUpperCase()).getValue(),
-                                    Comparator.reverseOrder()))
-                    .collect(Collectors.toList());
-        } catch (InterruptedException | ExecutionException exception) {
-            throw new DatabaseException(exception);
-        }
-
-        return stats;
+        return awaitFuture(query.get()).getDocuments().stream()
+                .map(document -> document.toObject(StatsContribution.class))
+                .sorted(Comparator.comparing(StatsContribution::getYear).reversed()
+                        .thenComparing(s -> Month.valueOf(s.getMonth().toUpperCase()).getValue(),
+                                Comparator.reverseOrder()))
+                .collect(Collectors.toList());
     }
 
     public List<StatsContribution> getContributionsForAYearAndMonthOrderByMonth(int year, String month)
             throws DatabaseException {
-        List<StatsContribution> stats = null;
         CollectionReference zStats = firestore.collection(FirestoreCollections.STATS.getValue());
         Query query = zStats.whereEqualTo("year", String.valueOf(year)).whereEqualTo("month", month);
-        ApiFuture<QuerySnapshot> querySnapshot = query.get();
-        try {
-            stats = querySnapshot.get().getDocuments().stream()
-                    .map(document -> document.toObject(StatsContribution.class))
-                    .sorted((s1, s2) -> s2.getMonth().compareTo(s1.getMonth()))
-                    .collect(java.util.stream.Collectors.toList());
-        } catch (InterruptedException | ExecutionException exception) {
-            throw new DatabaseException(exception);
-        }
-
-        return stats;
+        return awaitFuture(query.get()).getDocuments().stream()
+                .map(document -> document.toObject(StatsContribution.class))
+                .sorted((s1, s2) -> s2.getMonth().compareTo(s1.getMonth()))
+                .collect(java.util.stream.Collectors.toList());
     }
 
     @CacheResult(cacheName = "contributions-cache")
     public List<StatsContribution> getAllStats() throws DatabaseException {
         CollectionReference zStats = firestore.collection(FirestoreCollections.STATS.getValue());
-        ApiFuture<QuerySnapshot> querySnapshot = zStats.get();
-        try {
-            return querySnapshot.get().getDocuments().stream()
-                    .map(document -> document.toObject(StatsContribution.class))
-                    .collect(Collectors.toList());
-        } catch (InterruptedException | ExecutionException exception) {
-            throw new DatabaseException(exception);
-        }
+        return awaitFuture(zStats.get()).getDocuments().stream()
+                .map(document -> document.toObject(StatsContribution.class))
+                .collect(Collectors.toList());
     }
 
     /**
@@ -412,11 +350,7 @@ public class FirestoreServices {
                 .whereEqualTo("year", String.valueOf(year))
                 .whereEqualTo("source", source)
                 .limit(1);
-        try {
-            return !query.get().get().getDocuments().isEmpty();
-        } catch (InterruptedException | ExecutionException e) {
-            throw new DatabaseException(e);
-        }
+        return !awaitFuture(query.get()).getDocuments().isEmpty();
     }
 
     @CacheInvalidateAll(cacheName = "params-cache")
@@ -428,17 +362,12 @@ public class FirestoreServices {
 
     @CacheResult(cacheName = "params-cache")
     public String getLastExecutionDate() throws DatabaseException {
-        try {
-            DocumentSnapshot document = firestore.collection(FirestoreCollections.PARAMS.getValue())
-                    .document("last_execution")
-                    .get()
-                    .get();
-            if (document.exists()) {
-                return document.getString("executionDate");
-            }
-            return null;
-        } catch (InterruptedException | ExecutionException e) {
-            throw new DatabaseException(e);
+        DocumentSnapshot document = awaitFuture(firestore.collection(FirestoreCollections.PARAMS.getValue())
+                .document("last_execution")
+                .get());
+        if (document.exists()) {
+            return document.getString("executionDate");
         }
+        return null;
     }
 }
