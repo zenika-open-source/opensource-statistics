@@ -1,3 +1,8 @@
+# [v2.1.0](https://github.com/zenika-open-source/opensource-statistics/compare/v2.0.0...v2.1.0) (2026-12-09)
+
+## ✨ New Features
+- [`7961bd7`](https://github.com/zenika-open-source/opensource-statistics/commit/7961bd7)  🔒 in GitHub Actions by commit SHA and harden deploy workflow (#115) (Issues: [`#115`](https://github.com/zenika-open-source/opensource-statistics/issues/115))
+
 # [v1.13.0](https://github.com/zenika-open-source/opensource-statistics/compare/v1.12.2...v1.13.0) (2026-12-09)
 
 ## ✨ New Features
