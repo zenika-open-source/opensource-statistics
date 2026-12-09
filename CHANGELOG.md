@@ -1,3 +1,8 @@
+# [v1.13.0](https://github.com/zenika-open-source/opensource-statistics/compare/v1.12.2...v1.13.0) (2026-12-09)
+
+## ✨ New Features
+- [`ec4a55f`](https://github.com/zenika-open-source/opensource-statistics/commit/ec4a55f)  Remplacement Javelit par Quinoa + VueJS (init) (#100) (Issues: [`#100`](https://github.com/zenika-open-source/opensource-statistics/issues/100) [`#49`](https://github.com/zenika-open-source/opensource-statistics/issues/49))
+
 # [v1.12.2](https://github.com/zenika-open-source/opensource-statistics/compare/v1.12.1...v1.12.2) (2026-11-03)
 
 ## 🐛 Bug Fixes
