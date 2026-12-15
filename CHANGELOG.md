@@ -1,3 +1,8 @@
+# [v2.1.3](https://github.com/zenika-open-source/opensource-statistics/compare/v2.1.2...v2.1.3) (2026-12-15)
+
+## 🐛 Bug Fixes
+- [`e51ef63`](https://github.com/zenika-open-source/opensource-statistics/commit/e51ef63)  Downgrade quarkus-quinoa to 2.9.2 for Quarkus 3 compatibility
+
 # [v2.1.2](https://github.com/zenika-open-source/opensource-statistics/compare/v2.1.1...v2.1.2) (2026-12-15)
 
 ## 🔧 Miscellaneous
