@@ -1,3 +1,8 @@
+# [v2.1.2](https://github.com/zenika-open-source/opensource-statistics/compare/v2.1.1...v2.1.2) (2026-12-15)
+
+## 🔧 Miscellaneous
+- [`bf34aa0`](https://github.com/zenika-open-source/opensource-statistics/commit/bf34aa0) Trigger release workflow manually only (#128)
+
 # [v2.1.1](https://github.com/zenika-open-source/opensource-statistics/compare/v2.1.0...v2.1.1) (2026-12-15)
 
 # [v2.1.0](https://github.com/zenika-open-source/opensource-statistics/compare/v2.0.0...v2.1.0) (2026-12-09)
